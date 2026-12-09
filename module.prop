@@ -1,0 +1,6 @@
+id=auto_usb_debug
+name=USB调试自动开关 (事件驱动极简版)
+version=v1.0.2
+versionCode=102
+author=zjmhnss
+description=内核 uevent 事件驱动（0 轮询、待机 0% CPU）：连接电脑自动开启 USB 调试，断开电脑自动关闭，自动区分普通充电器与电脑数据连接。配置文件位于模块目录 config.prop。

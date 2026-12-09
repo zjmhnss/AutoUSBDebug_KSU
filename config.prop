@@ -1,0 +1,11 @@
+# 是否启用模块 (1=启用, 0=暂停)
+ENABLE=1
+
+# 锁屏状态下连电脑是否允许自动开启 USB 调试 (1=允许, 0=仅解锁后允许，更安全)
+ALLOW_WHEN_LOCKED=1
+
+# 检测到断开电脑后延迟多少秒关闭 USB 调试（防软重枚举误关，建议 2~3）
+DISCONNECT_DELAY=2
+
+# 是否写入运行日志到 /dev/auto_usb_debug/run.log（内存日志，不写闪存；0=关闭, 1=开启）
+DEBUG_LOG=0
