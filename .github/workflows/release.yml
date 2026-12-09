@@ -1,0 +1,38 @@
+name: Build and Release Module
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Build flashable module zip
+        run: |
+          python build.py
+          sha256sum AutoUSBDebug_KSU_*.zip > sha256sums.txt
+          ls -lh AutoUSBDebug_KSU_*.zip sha256sums.txt
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "AutoUSBDebug_KSU ${{ github.ref_name }}"
+          generate_release_notes: true
+          files: |
+            AutoUSBDebug_KSU_*.zip
+            sha256sums.txt
