@@ -2,6 +2,7 @@
 MODDIR=${0%/*}
 CONFIG="$MODDIR/config.prop"
 RUNDIR="/dev/auto_usb_debug"
+WATCH_PID=""
 
 # 默认配置
 ENABLE=1
@@ -140,6 +141,7 @@ if [ -z "$BUSYBOX" ]; then
 fi
 
 mkdir -p "$RUNDIR" 2>/dev/null
+rm -f "$RUNDIR/stop_reason"
 echo "$$" > "$RUNDIR/daemon.pid"
 
 cur_adb="$(settings get global adb_enabled </dev/null 2>/dev/null)"
@@ -159,6 +161,7 @@ cancel_pending_off() {
 }
 
 cleanup() {
+  trap '' INT TERM
   cancel_pending_off
   if [ -f "$RUNDIR/uevent.pid" ]; then
     local upid=""
@@ -166,11 +169,63 @@ cleanup() {
     [ -n "$upid" ] && kill "$upid" 2>/dev/null
     rm -f "$RUNDIR/uevent.pid"
   fi
-  rm -f "$RUNDIR/daemon.pid"
+  if [ -n "$WATCH_PID" ]; then
+    kill "$WATCH_PID" 2>/dev/null
+  fi
+  # 因模块被停用 / ENABLE 改为 0 而停止时，复位自动打开的 USB 调试
+  if [ -f "$RUNDIR/stop_reason" ]; then
+    local reason=""
+    IFS= read -r reason < "$RUNDIR/stop_reason" 2>/dev/null
+    settings put global adb_enabled 0 </dev/null >/dev/null 2>&1
+    log_msg "stopped by control ($reason) -> adb_enabled=0"
+    rm -f "$RUNDIR/stop_reason"
+    # 同步管理器模块列表描述栏状态（action.sh 触发时由 action.sh 自行更新，避免并发写）
+    if [ "$reason" != "action toggle" ] && [ -f "$MODDIR/module.prop" ]; then
+      local desc=""
+      desc="$(grep '^description=' "$MODDIR/module.prop" 2>/dev/null | head -n 1 | sed 's/^description=//')"
+      case "$desc" in
+        "【运行中】"*|"【已停用】"*) desc="${desc#*】}" ;;
+      esac
+      if [ -n "$desc" ]; then
+        awk -v line="description=【已停用】${desc}" 'BEGIN{done=0} /^description=/{print line; done=1; next} {print} END{if(!done) print line}' "$MODDIR/module.prop" > "$MODDIR/module.prop.dtmp" && mv "$MODDIR/module.prop.dtmp" "$MODDIR/module.prop"
+        chmod 644 "$MODDIR/module.prop" 2>/dev/null
+      fi
+    fi
+  fi
+  rm -f "$RUNDIR/daemon.pid" "$RUNDIR/uevent.fifo"
+  log_msg "daemon exited"
   exit 0
 }
 trap '' HUP
 trap cleanup INT TERM
+
+# 控制面监听：管理器停用模块（模块目录出现 disable 文件）或 config.prop 中 ENABLE 被改为非 1 时，
+# 立即停止守护进程并复位 USB 调试，无需等待重启
+watch_control() {
+  while sleep 3; do
+    reason=""
+    if [ -f "$MODDIR/disable" ]; then
+      reason="module disabled"
+    else
+      load_config
+      [ "$ENABLE" = "1" ] || reason="ENABLE=${ENABLE:-0}"
+    fi
+    [ -n "$reason" ] || continue
+    log_msg "control: $reason -> stopping daemon"
+    echo "$reason" > "$RUNDIR/stop_reason"
+    kill "$MAIN_PID" 2>/dev/null
+    # 同时结束 uevent 子进程，确保主循环的阻塞读取立即返回
+    if [ -f "$RUNDIR/uevent.pid" ]; then
+      upid=""
+      IFS= read -r upid < "$RUNDIR/uevent.pid" 2>/dev/null
+      [ -n "$upid" ] && kill "$upid" 2>/dev/null
+    fi
+    exit 0
+  done
+}
+MAIN_PID=$$
+watch_control &
+WATCH_PID=$!
 
 sync_state() {
   local cur_adb="0" last_on="0" now=0 online="0" delay=0 elapsed=0 rc=0
@@ -238,10 +293,12 @@ sync_state() {
 # 启动时先同步一次当前状态
 sync_state
 log_msg "daemon started (pid=$$, busybox=$BUSYBOX)"
+[ -f "$RUNDIR/stop_reason" ] && cleanup
 
 # 事件驱动主循环：通过 fd 3 读取 FIFO，保证 fd 0 (stdin) 始终为 /dev/null
 if "$BUSYBOX" --list 2>/dev/null | grep -qx 'uevent'; then
   while true; do
+    [ -f "$RUNDIR/stop_reason" ] && cleanup
     rm -f "$RUNDIR/uevent.fifo"
     mkfifo "$RUNDIR/uevent.fifo" 2>/dev/null || break
     "$BUSYBOX" uevent > "$RUNDIR/uevent.fifo" 2>/dev/null &
@@ -281,6 +338,7 @@ if "$BUSYBOX" --list 2>/dev/null | grep -qx 'uevent'; then
       esac
     done
     exec 3<&-
+    [ -f "$RUNDIR/stop_reason" ] && cleanup
 
     rm -f "$RUNDIR/uevent.fifo" "$RUNDIR/uevent.pid"
     sleep 5
@@ -288,6 +346,7 @@ if "$BUSYBOX" --list 2>/dev/null | grep -qx 'uevent'; then
 else
   log_msg "WARN: uevent applet missing, fallback polling"
   while true; do
+    [ -f "$RUNDIR/stop_reason" ] && cleanup
     sync_state
     sleep 3
   done

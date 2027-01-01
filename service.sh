@@ -29,7 +29,19 @@ if [ -f "$CONFIG" ]; then
   done < "$CONFIG"
 fi
 
-[ "$ENABLE" = "1" ] || exit 0
+# 更新 module.prop 的 description：开头写「【状态】」，供管理器模块列表展示
+update_desc() {
+  [ -f "$MODDIR/module.prop" ] || return 0
+  desc="$(grep '^description=' "$MODDIR/module.prop" 2>/dev/null | head -n 1 | sed 's/^description=//')"
+  case "$desc" in
+    "【运行中】"*|"【已停用】"*) desc="${desc#*】}" ;;
+  esac
+  [ -n "$desc" ] || return 0
+  awk -v line="description=【$1】${desc}" 'BEGIN{done=0} /^description=/{print line; done=1; next} {print} END{if(!done) print line}' "$MODDIR/module.prop" > "$MODDIR/module.prop.stmp" && mv "$MODDIR/module.prop.stmp" "$MODDIR/module.prop"
+  chmod 644 "$MODDIR/module.prop" 2>/dev/null
+}
+
+[ "$ENABLE" = "1" ] || { update_desc "已停用"; exit 0; }
 
 # 清理可能残留的旧守护进程
 if [ -f "$RUNDIR/daemon.pid" ]; then
@@ -57,3 +69,5 @@ if [ -n "$SETSID" ]; then
 else
   nohup /system/bin/sh "$MODDIR/daemon.sh" </dev/null >/dev/null 2>&1 &
 fi
+
+update_desc "运行中"
